@@ -104,8 +104,32 @@ chmod 0640 <?php echo htmlspecialchars($tokenFile) ?></pre>
     status.textContent = 'Refreshing...';
     var fd = new FormData();
     fd.append('csrf', '<?php echo htmlspecialchars($csrfToken, ENT_QUOTES) ?>');
-    fetch(location.pathname, { method: 'POST', body: fd, credentials: 'same-origin' })
-      .then(function(r){ return r.json(); })
+    fetch(location.pathname, {
+      method: 'POST',
+      body: fd,
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest'
+      }
+    })
+      .then(function(r){
+        return r.text().then(function(text){
+          var json;
+          try {
+            json = JSON.parse(text);
+          } catch (err) {
+            throw new Error('Server returned an unexpected response (HTTP ' + r.status + ').');
+          }
+          if (!r.ok && json && json.message) {
+            throw new Error(json.message);
+          }
+          if (!r.ok && json && json.error) {
+            throw new Error(json.error);
+          }
+          return json;
+        });
+      })
       .then(function(json){
         if (json && json.success) {
           status.textContent = 'Success';
@@ -113,7 +137,9 @@ chmod 0640 <?php echo htmlspecialchars($tokenFile) ?></pre>
           status.textContent = 'Error: ' + (json && json.message ? json.message : 'Unknown');
         }
       }).catch(function(err){
-        status.textContent = 'Network error';
+        status.textContent = err instanceof TypeError
+          ? 'Network error. Check your connection and try again.'
+          : 'Error: ' + err.message;
         console.error(err);
       });
   });
