@@ -30,7 +30,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         @mkdir($tokenDir, 0750, true);
     }
 
-    $result = gallery_refresh_instagram_token($tokenFile);
+    try {
+        $result = gallery_refresh_instagram_token($tokenFile);
+    } catch (Throwable $error) {
+        error_log('Instagram token refresh failed: ' . $error->getMessage());
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Token refresh failed due to a server error. Check the PHP error log.']);
+        exit;
+    }
 
     if (!empty($result['ok'])) {
         // record admin action
