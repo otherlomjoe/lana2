@@ -14,6 +14,43 @@ if (session_status() === PHP_SESSION_NONE) session_start();
 // Serve both the HTML admin page (GET) and the AJAX POST endpoint.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json; charset=utf-8');
+    $safeDiagnostic = function (string $message) use ($tokenFile): string {
+        $token = is_file($tokenFile) ? trim((string) @file_get_contents($tokenFile)) : '';
+        if ($token !== '') {
+            $message = str_replace($token, '[redacted]', $message);
+        }
+        return substr($message, 0, 1000);
+    };
+
+    register_shutdown_function(function () use ($safeDiagnostic) {
+        $error = error_get_last();
+        $fatalTypes = [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR];
+        if (!$error || !in_array($error['type'], $fatalTypes, true)) {
+            return;
+        }
+
+        $detail = $safeDiagnostic(sprintf(
+            'Fatal error in Instagram token refresh: %s in %s:%d',
+            $error['message'],
+            basename($error['file']),
+            $error['line']
+        ));
+        error_log($detail);
+
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        echo json_encode([
+            'success' => false,
+            'message' => 'A fatal server error interrupted the token refresh. Check the PHP error log.',
+            'detail' => $detail,
+        ]);
+    });
+
     // require admin auth
     gallery_require_admin();
 
@@ -33,9 +70,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $result = gallery_refresh_instagram_token($tokenFile);
     } catch (Throwable $error) {
-        error_log('Instagram token refresh failed: ' . $error->getMessage());
+        $detail = $safeDiagnostic(sprintf(
+            '%s in %s:%d',
+            $error->getMessage(),
+            basename($error->getFile()),
+            $error->getLine()
+        ));
+        error_log('Instagram token refresh failed: ' . $detail);
         http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Token refresh failed due to a server error. Check the PHP error log.']);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Token refresh failed due to a server error.',
+            'detail' => $detail,
+        ]);
         exit;
     }
 
@@ -126,10 +173,13 @@ chmod 0640 <?php echo htmlspecialchars($tokenFile) ?></pre>
           try {
             json = JSON.parse(text);
           } catch (err) {
+            if (!text.trim()) {
+              throw new Error('The server returned an empty response (HTTP ' + r.status + '). Check the PHP error log.');
+            }
             throw new Error('Server returned an unexpected response (HTTP ' + r.status + ').');
           }
           if (!r.ok && json && json.message) {
-            throw new Error(json.message);
+            throw new Error(json.message + (json.detail ? ' — ' + json.detail : ''));
           }
           if (!r.ok && json && json.error) {
             throw new Error(json.error);
