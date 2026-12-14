@@ -9,9 +9,20 @@ if (session_status() === PHP_SESSION_NONE) {
 
 function gallery_current_admin(): ?array
 {
-    return (!empty($_SESSION['gallery_admin_authenticated']) && $_SESSION['gallery_admin_authenticated'] === true && !empty($_SESSION['gallery_admin_user']))
-        ? $_SESSION['gallery_admin_user']
-        : null;
+    if (empty($_SESSION['gallery_admin_authenticated']) || $_SESSION['gallery_admin_authenticated'] !== true || empty($_SESSION['gallery_admin_user'])) {
+        return null;
+    }
+
+    $user = $_SESSION['gallery_admin_user'];
+    if (is_array($user)) {
+        return $user;
+    }
+
+    if (is_string($user)) {
+        return ['username' => $user, 'roles' => []];
+    }
+
+    return null;
 }
 
 function gallery_require_admin(): void
