@@ -340,6 +340,7 @@
       }
 
       async function loadArtwork() {
+        document.getElementById("art-award").innerHTML = "";
         const slug = window.location.hash.replace("#", "");
 
         const uploadedItems = await getUploadedGalleryItems();
