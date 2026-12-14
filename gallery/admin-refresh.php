@@ -5,9 +5,9 @@
 require_once __DIR__ . '/admin-auth.php';
 require_once __DIR__ . '/admin-refresh-core.php';
 
-// configuration: token file placed under gallery/secrets/token.txt (outside webroot ideally)
-$tokenDir = __DIR__ . '/secrets';
-$tokenFile = $tokenDir . '/token.txt';
+// Keep the refresh tool aligned with the path used by instagram-feed.php.
+$tokenFile = getenv('INSTAGRAM_TOKEN_FILE') ?: __DIR__ . '/secrets/token.txt';
+$tokenDir = dirname($tokenFile);
 
 if (session_status() === PHP_SESSION_NONE) session_start();
 
