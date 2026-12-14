@@ -46,6 +46,9 @@ function gallery_refresh_instagram_token(string $tokenFile, array $opts = []): a
     } else {
         $ctx = stream_context_create(['http' => ['timeout' => $timeout, 'header' => "User-Agent: GalleryTokenRefresher/1.0\r\n"]]);
         $response = @file_get_contents($refreshUrl, false, $ctx);
+        if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $matches)) {
+            $httpCode = (int) $matches[1];
+        }
         if ($response === false) {
             $err = error_get_last();
             $log('file_get_contents error: ' . ($err['message'] ?? 'unknown'));
@@ -59,17 +62,56 @@ function gallery_refresh_instagram_token(string $tokenFile, array $opts = []): a
     $payload = json_decode($response, true);
     if (json_last_error() !== JSON_ERROR_NONE) {
         $log('JSON parse error: ' . json_last_error_msg());
-        return ['ok' => false, 'message' => 'Invalid JSON from refresh endpoint', 'payload' => ['raw' => substr($response, 0, 512)]];
+        return [
+            'ok' => false,
+            'message' => 'Invalid JSON from refresh endpoint (HTTP ' . $httpCode . ')',
+            'payload' => null,
+        ];
+    }
+    if (!is_array($payload)) {
+        return [
+            'ok' => false,
+            'message' => 'Unexpected refresh response format (HTTP ' . $httpCode . ')',
+            'payload' => null,
+        ];
     }
 
     if (!empty($payload['access_token'])) {
         $newToken = trim($payload['access_token']);
+        unset($payload['access_token']);
     } elseif (!empty($payload['expires_in'])) {
         // treat as success; keep current token
         $newToken = $current;
+    } elseif (!empty($payload['error'])) {
+        $apiError = is_array($payload['error']) ? $payload['error'] : [];
+        $apiMessage = trim((string) ($apiError['message'] ?? 'Instagram rejected the token refresh request'));
+        $apiMessage = str_replace($current, '[redacted]', $apiMessage);
+        $apiType = trim((string) ($apiError['type'] ?? ''));
+        $apiCode = $apiError['code'] ?? null;
+        $details = array_filter([
+            $apiType !== '' ? $apiType : null,
+            $apiCode !== null ? 'code ' . (int) $apiCode : null,
+        ]);
+        if ($details) {
+            $apiMessage .= ' (' . implode(', ', $details) . ')';
+        }
+        $message = 'Instagram API error (HTTP ' . $httpCode . '): ' . $apiMessage;
+        $log($message);
+        $safeError = ['message' => $apiMessage];
+        if ($apiType !== '') {
+            $safeError['type'] = $apiType;
+        }
+        if ($apiCode !== null) {
+            $safeError['code'] = (int) $apiCode;
+        }
+        return ['ok' => false, 'message' => $message, 'payload' => ['error' => $safeError]];
     } else {
-        $log('Unexpected refresh payload: ' . json_encode($payload));
-        return ['ok' => false, 'message' => 'Unexpected refresh response', 'payload' => $payload];
+        $log('Unexpected refresh response; http_code=' . $httpCode);
+        return [
+            'ok' => false,
+            'message' => 'Unexpected refresh response (HTTP ' . $httpCode . ')',
+            'payload' => null,
+        ];
     }
 
     $tmp = $tokenFile . '.' . uniqid('tmp', true);
@@ -85,6 +127,6 @@ function gallery_refresh_instagram_token(string $tokenFile, array $opts = []): a
     }
     @chmod($tokenFile, 0640);
     @file_put_contents($tokenFile . '.lastrefresh', (string) time(), LOCK_EX);
-    $log('SUCCESS: refreshed token; http_code=' . $httpCode . '; payload=' . json_encode($payload));
+    $log('SUCCESS: refreshed token; http_code=' . $httpCode);
     return ['ok' => true, 'message' => 'Token refreshed', 'payload' => $payload];
 }
